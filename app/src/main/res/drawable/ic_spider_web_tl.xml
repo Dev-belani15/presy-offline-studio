@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="38dp"
+    android:viewportWidth="64"
+    android:viewportHeight="44">
+    <!-- Crisp Spider-Verse corner web spokes -->
+    <path
+        android:pathData="M0,0 L48,5 M0,0 L38,20 M0,0 L24,31 M0,0 L9,36"
+        android:strokeColor="#5E94A8CC"
+        android:strokeWidth="1.05"
+        android:strokeLineCap="round" />
+    <!-- Scalloped web rings -->
+    <path
+        android:pathData="M19,3 Q16,8 15,9 Q12,12 10,14 Q7,16 4,17"
+        android:strokeColor="#78FF3B48"
+        android:strokeWidth="1.05"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32,4 Q27,11 25,13 Q20,17 17,21 Q11,24 7,26"
+        android:strokeColor="#5894A8CC"
+        android:strokeWidth="1.0"
+        android:strokeLineCap="round" />
+    <!-- Comic Ben-Day halftone dots -->
+    <path
+        android:fillColor="#6AE62429"
+        android:pathData="M11,7 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 M17,6 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0 M8,13 m-1.1,0 a1.1,1.1 0 1,0 2.2,0 a1.1,1.1 0 1,0 -2.2,0" />
+</vector>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="widget_music_min_width">250dp</dimen>
+    <dimen name="widget_music_min_height">74dp</dimen>
+    <dimen name="widget_music_min_resize_width">180dp</dimen>
+    <dimen name="widget_music_min_resize_height">64dp</dimen>
+
+    <dimen name="widget_ebook_player_min_width">250dp</dimen>
+    <dimen name="widget_ebook_player_min_height">74dp</dimen>
+    <dimen name="widget_ebook_player_min_resize_width">180dp</dimen>
+    <dimen name="widget_ebook_player_min_resize_height">64dp</dimen>
+
+    <dimen name="widget_ebook_reader_min_width">250dp</dimen>
+    <dimen name="widget_ebook_reader_min_height">180dp</dimen>
+    <dimen name="widget_ebook_reader_min_resize_width">180dp</dimen>
+    <dimen name="widget_ebook_reader_min_resize_height">120dp</dimen>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">PRESY</string>
+    <string name="widget_music_label">PRESY Music Player</string>
+    <string name="widget_music_desc">Offline Spider-Theme music player controls and album artwork</string>
+    <string name="widget_ebook_player_label">PRESY eBook Player</string>
+    <string name="widget_ebook_player_desc">Offline eBook narration player with -15s, Play/Pause, and +30s controls</string>
+    <string name="widget_ebook_reader_label">PRESY eBook Reader</string>
+    <string name="widget_ebook_reader_desc">Live offline reading excerpt display with line stepping and quick bookmarks</string>
+</resources>
