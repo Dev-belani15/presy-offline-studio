@@ -48,4 +48,3 @@ On Windows, use `gradlew.bat assembleDebug`. The APK is written to `app/build/ou
 ## License
 
 No license has been added yet. All rights are reserved unless a license is added to this repository.
-
