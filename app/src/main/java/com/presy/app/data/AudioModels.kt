@@ -172,6 +172,7 @@ data class LibraryCounts(
 
 enum class SongSortOrder(val label: String) {
     TITLE_ASC("Title (A-Z)"),
+    TITLE_DESC("Title (Z-A)"),
     ARTIST_ASC("Artist (A-Z)"),
     ALBUM_ASC("Album (A-Z)"),
     DURATION_DESC("Longest First"),
@@ -191,6 +192,64 @@ enum class SmartTrackFilter(val label: String) {
     NEVER_PLAYED("Never Played"),
     RECENTLY_ADDED("Added Recently"),
     FAVORITES("Favourites")
+}
+
+private val titleAscComparator = compareBy<SongEntity>(
+    { it.title.lowercase() },
+    { it.artist.lowercase() },
+    { it.album.lowercase() },
+    { it.discNumber },
+    { it.trackNumber },
+    { it.id }
+)
+
+private val titleDescComparator = compareByDescending<SongEntity> { it.title.lowercase() }
+    .thenBy { it.artist.lowercase() }
+    .thenBy { it.album.lowercase() }
+    .thenBy { it.discNumber }
+    .thenBy { it.trackNumber }
+    .thenBy { it.id }
+
+fun sortSongsByOrder(songs: List<SongEntity>, sortOrder: SongSortOrder): List<SongEntity> {
+    if (songs.size <= 1) return songs
+    return when (sortOrder) {
+        SongSortOrder.TITLE_ASC -> songs.sortedWith(titleAscComparator)
+        SongSortOrder.TITLE_DESC -> songs.sortedWith(titleDescComparator)
+        SongSortOrder.ARTIST_ASC -> songs.sortedWith(
+            compareBy<SongEntity>(
+                { it.artist.lowercase() },
+                { it.album.lowercase() },
+                { it.discNumber },
+                { it.trackNumber },
+                { it.title.lowercase() },
+                { it.id }
+            )
+        )
+        SongSortOrder.ALBUM_ASC -> songs.sortedWith(
+            compareBy<SongEntity>(
+                { it.album.lowercase() },
+                { it.discNumber },
+                { it.trackNumber },
+                { it.title.lowercase() },
+                { it.id }
+            )
+        )
+        SongSortOrder.DURATION_DESC -> songs.sortedWith(
+            compareByDescending<SongEntity> { it.durationMs }
+                .thenBy { it.title.lowercase() }
+                .thenBy { it.id }
+        )
+        SongSortOrder.DATE_ADDED_DESC -> songs.sortedWith(
+            compareByDescending<SongEntity> { it.dateAddedSec }
+                .thenBy { it.title.lowercase() }
+                .thenBy { it.id }
+        )
+        SongSortOrder.MOST_PLAYED -> songs.sortedWith(
+            compareByDescending<SongEntity> { it.playCount }
+                .thenBy { it.title.lowercase() }
+                .thenBy { it.id }
+        )
+    }
 }
 
 fun filterAndSortSongs(
@@ -217,12 +276,82 @@ fun filterAndSortSongs(
             song.album.lowercase().contains(q)
         matchesDuration && matchesSmart && matchesQuery
     }
-    return when (sortOrder) {
-        SongSortOrder.TITLE_ASC -> filtered.sortedBy { it.title.lowercase() }
-        SongSortOrder.ARTIST_ASC -> filtered.sortedBy { it.artist.lowercase() }
-        SongSortOrder.ALBUM_ASC -> filtered.sortedBy { it.album.lowercase() }
-        SongSortOrder.DURATION_DESC -> filtered.sortedByDescending { it.durationMs }
-        SongSortOrder.DATE_ADDED_DESC -> filtered.sortedByDescending { it.dateAddedSec }
-        SongSortOrder.MOST_PLAYED -> filtered.sortedByDescending { it.playCount }
+    return sortSongsByOrder(filtered, sortOrder)
+}
+
+data class RestoredQueuePlan(
+    val queue: List<SongEntity>,
+    val startIndex: Int,
+    val startPositionMs: Long
+)
+
+fun resolveRestoredQueue(
+    availableSongs: List<SongEntity>,
+    persistedQueueIds: List<Long>,
+    persistedQueueIndex: Int,
+    lastSongId: Long,
+    lastPositionMs: Long,
+    sortOrder: SongSortOrder
+): RestoredQueuePlan? {
+    if (availableSongs.isEmpty()) return null
+    val byId = availableSongs.associateBy { it.id }
+
+    if (persistedQueueIds.isNotEmpty()) {
+        val restoredQueue = mutableListOf<SongEntity>()
+        var adjustedIndex = -1
+        val safeOldIdx = persistedQueueIndex.coerceIn(0, persistedQueueIds.lastIndex)
+        var exactCurrentPreserved = false
+
+        persistedQueueIds.forEachIndexed { oldIdx, songId ->
+            val song = byId[songId] ?: return@forEachIndexed
+            val newIdx = restoredQueue.size
+            restoredQueue.add(song)
+            if (oldIdx == safeOldIdx) {
+                adjustedIndex = newIdx
+                if (song.id == lastSongId || lastSongId == -1L) {
+                    exactCurrentPreserved = true
+                }
+            } else if (adjustedIndex == -1 && oldIdx > safeOldIdx) {
+                adjustedIndex = newIdx
+            }
+        }
+
+        if (restoredQueue.isNotEmpty()) {
+            if (lastSongId != -1L && !exactCurrentPreserved) {
+                val matchedIdx = restoredQueue.indexOfFirst { it.id == lastSongId }
+                if (matchedIdx >= 0) {
+                    adjustedIndex = matchedIdx
+                    exactCurrentPreserved = true
+                }
+            }
+            val finalIdx = adjustedIndex.coerceIn(0, restoredQueue.lastIndex)
+            val finalSong = restoredQueue[finalIdx]
+            val safePos = if (exactCurrentPreserved || finalSong.id == lastSongId) {
+                val maxDur = finalSong.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                lastPositionMs.coerceIn(0L, maxDur)
+            } else {
+                0L
+            }
+            return RestoredQueuePlan(
+                queue = restoredQueue,
+                startIndex = finalIdx,
+                startPositionMs = safePos
+            )
+        }
     }
+
+    val sortedFallback = sortSongsByOrder(availableSongs, sortOrder)
+    val fallbackIdx = if (lastSongId != -1L) {
+        sortedFallback.indexOfFirst { it.id == lastSongId }.coerceAtLeast(0)
+    } else 0
+    val chosen = sortedFallback[fallbackIdx]
+    val safePos = if (chosen.id == lastSongId) {
+        val maxDur = chosen.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        lastPositionMs.coerceIn(0L, maxDur)
+    } else 0L
+    return RestoredQueuePlan(
+        queue = sortedFallback,
+        startIndex = fallbackIdx,
+        startPositionMs = safePos
+    )
 }

@@ -12,6 +12,8 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.presy.app.data.EbookBookmarkEntity
 import com.presy.app.data.EbookFormat
+import com.presy.app.data.resolveRestoredQueue
+import com.presy.app.data.sortSongsByOrder
 import com.presy.app.ui.PresyActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -48,7 +50,8 @@ private suspend fun loadFilteredWidgetSongs(ep: PresyWidgetEntryPoint): Pair<Lis
     }
     val minDur = if (prefs.hideShortClips) 15_000L else 0L
     val filtered = allSongs.filter { it.folderPath !in excluded && it.durationMs >= minDur }
-    return (filtered.ifEmpty { allSongs }) to prefs
+    val pool = filtered.ifEmpty { allSongs }
+    return sortSongsByOrder(pool, prefs.sortOrder) to prefs
 }
 
 class MusicPlayPauseAction : ActionCallback {
@@ -64,13 +67,24 @@ class MusicPlayPauseAction : ActionCallback {
         var startingPlayback = false
         if (current == null) {
             val (songs, prefs) = loadFilteredWidgetSongs(ep)
-            if (songs.isNotEmpty()) {
-                val idx = songs.indexOfFirst { it.id == prefs.lastSongId }.coerceAtLeast(0)
-                val pos = if (songs[idx].id == prefs.lastSongId) prefs.lastPositionMs else 0L
+            val plan = resolveRestoredQueue(
+                availableSongs = songs,
+                persistedQueueIds = prefs.queueSongIds,
+                persistedQueueIndex = prefs.queueIndex,
+                lastSongId = prefs.lastSongId,
+                lastPositionMs = prefs.lastPositionMs,
+                sortOrder = prefs.sortOrder
+            )
+            if (plan != null) {
                 startingPlayback = true
                 withContext(Dispatchers.Main) {
                     ep.ebookTtsPlayer().pause()
-                    controller.playSongs(songs, startIndex = idx, startPositionMs = pos, autoPlay = true)
+                    controller.playSongs(
+                        plan.queue,
+                        startIndex = plan.startIndex,
+                        startPositionMs = plan.startPositionMs,
+                        autoPlay = true
+                    )
                 }
             }
         } else {
@@ -101,12 +115,19 @@ class MusicNextAction : ActionCallback {
         controller.awaitConnected()
         if (controller.state.value.currentSong == null) {
             val (songs, prefs) = loadFilteredWidgetSongs(ep)
-            if (songs.isNotEmpty()) {
-                val idx = songs.indexOfFirst { it.id == prefs.lastSongId }.coerceAtLeast(0)
-                val nextIdx = (idx + 1) % songs.size
+            val plan = resolveRestoredQueue(
+                availableSongs = songs,
+                persistedQueueIds = prefs.queueSongIds,
+                persistedQueueIndex = prefs.queueIndex,
+                lastSongId = prefs.lastSongId,
+                lastPositionMs = prefs.lastPositionMs,
+                sortOrder = prefs.sortOrder
+            )
+            if (plan != null) {
+                val nextIdx = (plan.startIndex + 1) % plan.queue.size
                 withContext(Dispatchers.Main) {
                     ep.ebookTtsPlayer().pause()
-                    controller.playSongs(songs, startIndex = nextIdx, startPositionMs = 0L, autoPlay = true)
+                    controller.playSongs(plan.queue, startIndex = nextIdx, startPositionMs = 0L, autoPlay = true)
                 }
                 controller.awaitPlaybackActive(650L)
             }
@@ -130,12 +151,19 @@ class MusicPrevAction : ActionCallback {
         controller.awaitConnected()
         if (controller.state.value.currentSong == null) {
             val (songs, prefs) = loadFilteredWidgetSongs(ep)
-            if (songs.isNotEmpty()) {
-                val idx = songs.indexOfFirst { it.id == prefs.lastSongId }.coerceAtLeast(0)
-                val prevIdx = if (idx > 0) idx - 1 else songs.lastIndex
+            val plan = resolveRestoredQueue(
+                availableSongs = songs,
+                persistedQueueIds = prefs.queueSongIds,
+                persistedQueueIndex = prefs.queueIndex,
+                lastSongId = prefs.lastSongId,
+                lastPositionMs = prefs.lastPositionMs,
+                sortOrder = prefs.sortOrder
+            )
+            if (plan != null) {
+                val prevIdx = if (plan.startIndex > 0) plan.startIndex - 1 else plan.queue.lastIndex
                 withContext(Dispatchers.Main) {
                     ep.ebookTtsPlayer().pause()
-                    controller.playSongs(songs, startIndex = prevIdx, startPositionMs = 0L, autoPlay = true)
+                    controller.playSongs(plan.queue, startIndex = prevIdx, startPositionMs = 0L, autoPlay = true)
                 }
                 controller.awaitPlaybackActive(650L)
             }

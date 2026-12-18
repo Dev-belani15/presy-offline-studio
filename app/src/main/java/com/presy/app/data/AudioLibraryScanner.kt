@@ -26,15 +26,30 @@ class AudioLibraryScanner @Inject constructor(
     suspend fun scanAllAudio(extraTreeUris: List<String> = emptyList()): ScanResult =
         withContext(Dispatchers.IO) {
             val results = LinkedHashMap<Long, SongEntity>()
+            val seenPaths = HashSet<String>()
+            val seenContentUris = HashSet<String>()
             val (mediaSongs, mediaOk) = scanMediaStore()
             mediaSongs.forEach { song ->
-                results[song.id] = song
+                val normPath = song.filePath.trim().lowercase()
+                val normUri = song.contentUri.trim()
+                val dupPath = normPath.isNotEmpty() && !seenPaths.add(normPath)
+                val dupUri = normUri.isNotEmpty() && !seenContentUris.add(normUri)
+                if (!dupPath && !dupUri) {
+                    results[song.id] = song
+                }
             }
             extraTreeUris.forEach { treeUriStr ->
                 runCatching {
                     val treeUri = Uri.parse(treeUriStr)
                     scanSafTree(treeUri).forEach { safSong ->
-                        if (results.values.none { it.title.equals(safSong.title, ignoreCase = true) && kotlin.math.abs(it.durationMs - safSong.durationMs) < 1500L }) {
+                        val normUri = safSong.contentUri.trim()
+                        val dupUri = normUri.isNotEmpty() && normUri in seenContentUris
+                        val dupTrack = results.values.any {
+                            it.title.equals(safSong.title, ignoreCase = true) &&
+                                kotlin.math.abs(it.durationMs - safSong.durationMs) < 1500L
+                        }
+                        if (!dupUri && !dupTrack) {
+                            if (normUri.isNotEmpty()) seenContentUris.add(normUri)
                             results[safSong.id] = safSong
                         }
                     }
@@ -76,10 +91,18 @@ class AudioLibraryScanner @Inject constructor(
             }
         }.toTypedArray()
 
-        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE 'audio/%') " +
-            "AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0 " +
-            "AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 " +
-            "AND ${MediaStore.Audio.Media.IS_ALARM} = 0"
+        val selection = buildString {
+            append("(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE 'audio/%') ")
+            append("AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0 ")
+            append("AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 ")
+            append("AND ${MediaStore.Audio.Media.IS_ALARM} = 0")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                append(" AND ${MediaStore.Audio.Media.IS_PENDING} = 0")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                append(" AND ${MediaStore.Audio.Media.IS_TRASHED} = 0")
+            }
+        }
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
         runCatching {
@@ -118,7 +141,8 @@ class AudioLibraryScanner @Inject constructor(
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
-                    if (durationMs <= 0L) continue
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                    if (durationMs <= 0L || size <= 0L) continue
 
                     val rawTitle = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Unknown Track"
                     val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
@@ -143,7 +167,6 @@ class AudioLibraryScanner @Inject constructor(
                     val trackNum = if (rawTrack >= 1000) rawTrack % 1000 else rawTrack
                     val discNum = if (discCol >= 0) cursor.getInt(discCol) else if (rawTrack >= 1000) rawTrack / 1000 else 1
                     val year = if (yearCol >= 0) cursor.getInt(yearCol) else 0
-                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty().ifBlank { "audio/mpeg" } else "audio/mpeg"
                     val dateAdded = if (addedCol >= 0) cursor.getLong(addedCol) else 0L
                     val dateModified = if (modifiedCol >= 0) cursor.getLong(modifiedCol) else 0L

@@ -15,10 +15,14 @@ object TimeFormatters {
         val hours = totalSeconds / 3600L
         val minutes = (totalSeconds % 3600L) / 60L
         val seconds = totalSeconds % 60L
-        return if (hours > 0L) {
-            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        return buildString(8) {
+            if (hours > 0L) {
+                append(hours).append(':')
+                if (minutes < 10L) append('0')
+            }
+            append(minutes).append(':')
+            if (seconds < 10L) append('0')
+            append(seconds)
         }
     }
 

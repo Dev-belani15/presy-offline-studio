@@ -9,4 +9,9 @@ import dagger.hilt.android.HiltAndroidApp
 @HiltAndroidApp
 class PresyMobileApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = PresyArtworkLoader.createImageLoader(this)
+
+    companion object {
+        @Volatile
+        var hasShownLaunchIntro: Boolean = false
+    }
 }

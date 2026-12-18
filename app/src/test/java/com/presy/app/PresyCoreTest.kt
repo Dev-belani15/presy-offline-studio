@@ -9,8 +9,11 @@ import com.presy.app.data.OfflineDictionary
 import com.presy.app.data.SmartTrackFilter
 import com.presy.app.data.SongEntity
 import com.presy.app.data.SongSortOrder
+import com.presy.app.data.UserPreferences
 import com.presy.app.data.WidgetThemeStyle
 import com.presy.app.data.filterAndSortSongs
+import com.presy.app.data.resolveRestoredQueue
+import com.presy.app.data.sortSongsByOrder
 import com.presy.app.player.PreviousTrackAction
 import com.presy.app.player.resolvePreviousTrackAction
 import com.presy.app.utils.TimeFormatters
@@ -20,6 +23,8 @@ import com.presy.app.widget.resolveReaderWidgetLayout
 import com.presy.app.widget.resolveWidgetVisualSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -235,24 +240,8 @@ class PresyCoreTest {
     fun smartTrackFilterAndWidgetStyleSpecWorkCorrectly() {
         val now = 1_800_000_000L
         val sampleSongs = listOf(
-            SongEntity(
-                id = 1L, title = "Alpha", artist = "Artist A", album = "Album 1",
-                albumId = 10L, albumArtist = "Artist A", genre = "Pop",
-                durationMs = 200_000L, trackNumber = 1, discNumber = 1, year = 2025,
-                contentUri = "", albumArtUri = "", folderPath = "/Music",
-                filePath = "/Music/a.mp3", fileSize = 1000L, mimeType = "audio/mpeg",
-                bitrate = 320, dateAddedSec = now - 100L, dateModifiedSec = now - 100L,
-                isFavorite = true, playCount = 0
-            ),
-            SongEntity(
-                id = 2L, title = "Beta", artist = "Artist B", album = "Album 2",
-                albumId = 11L, albumArtist = "Artist B", genre = "Rock",
-                durationMs = 120_000L, trackNumber = 2, discNumber = 1, year = 2020,
-                contentUri = "", albumArtUri = "", folderPath = "/Downloads",
-                filePath = "/Downloads/b.mp3", fileSize = 1000L, mimeType = "audio/mpeg",
-                bitrate = 192, dateAddedSec = now - 90L * 86_400L, dateModifiedSec = now - 90L * 86_400L,
-                isFavorite = false, playCount = 5
-            )
+            sampleSong(1L, "Alpha", "Artist A", "Album 1", durationMs = 200_000L, dateAddedSec = now - 100L, isFavorite = true, playCount = 0),
+            sampleSong(2L, "Beta", "Artist B", "Album 2", durationMs = 120_000L, dateAddedSec = now - 90L * 86_400L, isFavorite = false, playCount = 5)
         )
 
         assertEquals(
@@ -276,4 +265,129 @@ class PresyCoreTest {
         assertFalse(minimalSpec.showSpiderWebs)
         assertEquals(WidgetThemeStyle.DARK_SPIDER, resolveWidgetVisualSpec("UNKNOWN").style)
     }
+
+    @Test
+    fun userPreferencesDefaultShuffleIsOffAndSortOrderIsAToZ() {
+        val defaults = UserPreferences()
+        assertFalse(defaults.shuffleEnabled)
+        assertEquals(SongSortOrder.TITLE_ASC, defaults.sortOrder)
+        assertEquals(0, defaults.repeatMode)
+        assertTrue(defaults.queueSongIds.isEmpty())
+        assertEquals(0, defaults.queueIndex)
+    }
+
+    @Test
+    fun sortSongsByOrderDeterministicAcrossAllModes() {
+        val s1 = sampleSong(1L, "charlie", "Zed", "B Album", durationMs = 100_000L, dateAddedSec = 10L, playCount = 2)
+        val s2 = sampleSong(2L, "Alpha", "Amy", "A Album", durationMs = 300_000L, dateAddedSec = 30L, playCount = 8)
+        val s3 = sampleSong(3L, "bravo", "Mid", "C Album", durationMs = 200_000L, dateAddedSec = 20L, playCount = 5)
+        val unsorted = listOf(s1, s2, s3)
+
+        assertEquals(listOf(2L, 3L, 1L), sortSongsByOrder(unsorted, SongSortOrder.TITLE_ASC).map { it.id })
+        assertEquals(listOf(1L, 3L, 2L), sortSongsByOrder(unsorted, SongSortOrder.TITLE_DESC).map { it.id })
+        assertEquals(listOf(2L, 3L, 1L), sortSongsByOrder(unsorted, SongSortOrder.ARTIST_ASC).map { it.id })
+        assertEquals(listOf(2L, 1L, 3L), sortSongsByOrder(unsorted, SongSortOrder.ALBUM_ASC).map { it.id })
+        assertEquals(listOf(2L, 3L, 1L), sortSongsByOrder(unsorted, SongSortOrder.DURATION_DESC).map { it.id })
+        assertEquals(listOf(2L, 3L, 1L), sortSongsByOrder(unsorted, SongSortOrder.DATE_ADDED_DESC).map { it.id })
+        assertEquals(listOf(2L, 3L, 1L), sortSongsByOrder(unsorted, SongSortOrder.MOST_PLAYED).map { it.id })
+    }
+
+    @Test
+    fun resolveRestoredQueuePreservesExactOrderAndIndexAcrossRestartAndDeletions() {
+        val alpha = sampleSong(10L, "Alpha", "A", "A1")
+        val bravo = sampleSong(20L, "Bravo", "B", "A1")
+        val charlie = sampleSong(30L, "Charlie", "C", "A1")
+        val delta = sampleSong(40L, "Delta", "D", "A1")
+        // Intentionally shuffled input from DB/MediaStore to prove resolveRestoredQueue preserves saved or sorted order
+        val availableShuffled = listOf(delta, alpha, charlie, bravo)
+
+        // Case 1: Exact persisted queue IDs + index + position restored
+        val exactPlan = resolveRestoredQueue(
+            availableSongs = availableShuffled,
+            persistedQueueIds = listOf(10L, 20L, 30L, 40L),
+            persistedQueueIndex = 1,
+            lastSongId = 20L,
+            lastPositionMs = 42_000L,
+            sortOrder = SongSortOrder.TITLE_ASC
+        )
+        assertNotNull(exactPlan)
+        assertEquals(listOf(10L, 20L, 30L, 40L), exactPlan!!.queue.map { it.id })
+        assertEquals(1, exactPlan.startIndex)
+        assertEquals(42_000L, exactPlan.startPositionMs)
+
+        // Case 2: Current song was deleted from disk while app was closed; maps cleanly to next surviving item at 0ms
+        val afterDelete = listOf(delta, alpha, charlie) // Bravo (20L) deleted
+        val deletedCurrentPlan = resolveRestoredQueue(
+            availableSongs = afterDelete,
+            persistedQueueIds = listOf(10L, 20L, 30L, 40L),
+            persistedQueueIndex = 1,
+            lastSongId = 20L,
+            lastPositionMs = 42_000L,
+            sortOrder = SongSortOrder.TITLE_ASC
+        )
+        assertNotNull(deletedCurrentPlan)
+        assertEquals(listOf(10L, 30L, 40L), deletedCurrentPlan!!.queue.map { it.id })
+        assertEquals(1, deletedCurrentPlan.startIndex)
+        assertEquals(0L, deletedCurrentPlan.startPositionMs)
+
+        // Case 3: No persisted queue IDs (legacy upgrade) falls back to deterministic sortOrder (A-Z)
+        val fallbackPlan = resolveRestoredQueue(
+            availableSongs = availableShuffled,
+            persistedQueueIds = emptyList(),
+            persistedQueueIndex = 0,
+            lastSongId = 30L,
+            lastPositionMs = 15_000L,
+            sortOrder = SongSortOrder.TITLE_ASC
+        )
+        assertNotNull(fallbackPlan)
+        assertEquals(listOf(10L, 20L, 30L, 40L), fallbackPlan!!.queue.map { it.id })
+        assertEquals(2, fallbackPlan.startIndex)
+        assertEquals(15_000L, fallbackPlan.startPositionMs)
+
+        // Case 4: Empty library returns null without crashing
+        assertNull(
+            resolveRestoredQueue(
+                availableSongs = emptyList(),
+                persistedQueueIds = listOf(10L),
+                persistedQueueIndex = 0,
+                lastSongId = 10L,
+                lastPositionMs = 1000L,
+                sortOrder = SongSortOrder.TITLE_ASC
+            )
+        )
+    }
+
+    private fun sampleSong(
+        id: Long,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long = 180_000L,
+        dateAddedSec: Long = 100L,
+        isFavorite: Boolean = false,
+        playCount: Int = 0
+    ) = SongEntity(
+        id = id,
+        title = title,
+        artist = artist,
+        album = album,
+        albumId = id,
+        albumArtist = artist,
+        genre = "Pop",
+        durationMs = durationMs,
+        trackNumber = id.toInt(),
+        discNumber = 1,
+        year = 2025,
+        contentUri = "",
+        albumArtUri = "",
+        folderPath = "/Music",
+        filePath = "/Music/$title.mp3",
+        fileSize = 1000L,
+        mimeType = "audio/mpeg",
+        bitrate = 320,
+        dateAddedSec = dateAddedSec,
+        dateModifiedSec = dateAddedSec,
+        isFavorite = isFavorite,
+        playCount = playCount
+    )
 }

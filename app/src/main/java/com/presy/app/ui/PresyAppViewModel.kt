@@ -33,6 +33,7 @@ import com.presy.app.data.ReaderFont
 import com.presy.app.data.ReaderTheme
 import com.presy.app.data.SettingsStore
 import com.presy.app.data.SmartTrackFilter
+import com.presy.app.data.SongArtFetcher
 import com.presy.app.data.SongEntity
 import com.presy.app.data.SongSortOrder
 import com.presy.app.data.ThemeMode
@@ -41,6 +42,8 @@ import com.presy.app.data.VisualStyle
 import com.presy.app.data.WatchedFolderEntity
 import com.presy.app.data.WidgetThemeStyle
 import com.presy.app.data.filterAndSortSongs
+import com.presy.app.data.resolveRestoredQueue
+import com.presy.app.data.sortSongsByOrder
 import com.presy.app.player.AmbientSoundEngine
 import com.presy.app.player.AmbientUiState
 import com.presy.app.player.AudioPlayerController
@@ -64,6 +67,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -73,6 +77,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
+import java.util.concurrent.atomic.AtomicBoolean
 
 @HiltViewModel
 class PresyAppViewModel @Inject constructor(
@@ -91,7 +96,29 @@ class PresyAppViewModel @Inject constructor(
     val preferences: StateFlow<UserPreferences> = settingsStore.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
+    /** UI-facing preferences stripped of high-frequency playback progress fields so 5s ticks don't recompose the tree. */
+    val uiPreferences: StateFlow<UserPreferences> = settingsStore.preferencesFlow
+        .map {
+            it.copy(
+                lastSongId = -1L,
+                lastPositionMs = 0L,
+                queueSongIds = emptyList(),
+                queueIndex = 0
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
     val playback: StateFlow<PlaybackUiState> = playerController.state
+    val currentSongId: StateFlow<Long?> = playerController.state
+        .map { it.currentSong?.id }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val isAudioPlaying: StateFlow<Boolean> = playerController.state
+        .map { it.isPlaying }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val sleepTimer: StateFlow<SleepTimerState> = sleepTimerController.state
     val eqHardware: StateFlow<EqHardwareState> = eqEffectsController.hardwareState
     val ebookPlayerState: StateFlow<EbookPlayerUiState> = ebookTtsPlayer.state
@@ -122,12 +149,16 @@ class PresyAppViewModel @Inject constructor(
     val rawAllSongs: StateFlow<List<SongEntity>> = libraryDao.observeAllSongs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val hideShortClipsFlow: Flow<Boolean> = settingsStore.preferencesFlow
+        .map { it.hideShortClips }
+        .distinctUntilChanged()
+
     val visibleSongs: StateFlow<List<SongEntity>> = combine(
         rawAllSongs,
         excludedFolders,
-        preferences
-    ) { songs, excluded, prefs ->
-        val minDur = if (prefs.hideShortClips) 15_000L else 0L
+        hideShortClipsFlow
+    ) { songs, excluded, hideShort ->
+        val minDur = if (hideShort) 15_000L else 0L
         songs.filter { it.folderPath !in excluded && it.durationMs >= minDur }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -230,6 +261,8 @@ class PresyAppViewModel @Inject constructor(
     val topGenres: StateFlow<List<NameDurationStat>> = libraryDao.observeTopGenresStats()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val startupSyncStarted = AtomicBoolean(false)
+
     init {
         viewModelScope.launch {
             val prefs = settingsStore.preferencesFlow.first()
@@ -243,6 +276,11 @@ class PresyAppViewModel @Inject constructor(
             ebookTtsPlayer.applyTtsSettings(prefs.ttsSpeed, prefs.ttsPitch, prefs.ttsVoiceName)
             ambientSoundEngine.configure(prefs.ambientSound, prefs.ambientVolume)
         }
+        viewModelScope.launch {
+            playerController.playerMessages.collect { msg ->
+                _statusMessage.value = msg
+            }
+        }
     }
 
     fun clearStatusMessage() {
@@ -253,21 +291,53 @@ class PresyAppViewModel @Inject constructor(
         _statusMessage.value = message
     }
 
+    fun ensureStartupLibrarySync() {
+        if (!startupSyncStarted.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            // Fast path: immediately hydrate queue from Room cache in the background while splash plays
+            val prefs = settingsStore.preferencesFlow.first()
+            if (prefs.resumeLastTrack && (prefs.lastSongId != -1L || prefs.queueSongIds.isNotEmpty())) {
+                val cached = withContext(Dispatchers.IO) { libraryDao.getAllSongsSync() }
+                if (cached.isNotEmpty()) {
+                    val excluded = excludedFolders.value
+                    val minDur = if (prefs.hideShortClips) 15_000L else 0L
+                    val eligible = cached.filter { it.folderPath !in excluded && it.durationMs >= minDur }
+                        .ifEmpty { cached }
+                    playerController.restoreLastSessionIfIdle(eligible, prefs)
+                }
+            }
+            rescanLibrary(restoreIfIdle = true)
+        }
+    }
+
     fun ensureTrackLoadedForWidget() {
         if (playerController.state.value.currentSong != null) return
         viewModelScope.launch {
+            if (playerController.restorePersistedQueueIfIdle()) return@launch
             val prefs = settingsStore.preferencesFlow.first()
-            val pool = visibleSongs.value.ifEmpty {
+            val raw = visibleSongs.value.ifEmpty {
                 withContext(Dispatchers.IO) { libraryDao.getAllSongsSync() }
             }
+            val pool = sortSongsByOrder(raw, prefs.sortOrder)
             if (pool.isNotEmpty()) {
-                val targetIdx = if (prefs.lastSongId != -1L) {
-                    pool.indexOfFirst { it.id == prefs.lastSongId }.takeIf { it >= 0 } ?: 0
-                } else 0
-                val startPos = if (prefs.lastSongId != -1L && pool[targetIdx].id == prefs.lastSongId) {
-                    prefs.lastPositionMs
-                } else 0L
-                playerController.playSongs(pool, startIndex = targetIdx, startPositionMs = startPos, autoPlay = false)
+                val plan = resolveRestoredQueue(
+                    availableSongs = pool,
+                    persistedQueueIds = prefs.queueSongIds,
+                    persistedQueueIndex = prefs.queueIndex,
+                    lastSongId = prefs.lastSongId,
+                    lastPositionMs = prefs.lastPositionMs,
+                    sortOrder = prefs.sortOrder
+                )
+                if (plan != null) {
+                    playerController.playSongs(
+                        songs = plan.queue,
+                        startIndex = plan.startIndex,
+                        startPositionMs = plan.startPositionMs,
+                        autoPlay = false
+                    )
+                } else {
+                    playerController.playSongs(pool, startIndex = 0, startPositionMs = 0L, autoPlay = false)
+                }
             }
         }
     }
@@ -283,12 +353,19 @@ class PresyAppViewModel @Inject constructor(
                 val scanResult = scanner.scanAllAudio(extraUris)
                 if (scanResult.mediaStoreAccessible || scanResult.songs.isNotEmpty()) {
                     libraryDao.syncScannedSongs(scanResult.songs)
+                    SongArtFetcher.clearNegativeCache()
                 }
                 if (restoreIfIdle) {
                     val prefs = settingsStore.preferencesFlow.first()
-                    if (prefs.resumeLastTrack && prefs.lastSongId != -1L) {
-                        val all = libraryDao.getAllSongsSync()
-                        playerController.restoreLastSessionIfIdle(all, prefs.lastSongId, prefs.lastPositionMs)
+                    if (prefs.resumeLastTrack && (prefs.lastSongId != -1L || prefs.queueSongIds.isNotEmpty())) {
+                        val all = withContext(Dispatchers.IO) { libraryDao.getAllSongsSync() }
+                        val excluded = withContext(Dispatchers.IO) {
+                            libraryDao.observeExcludedFolders().first().map { it.folderPath }.toSet()
+                        }
+                        val minDur = if (prefs.hideShortClips) 15_000L else 0L
+                        val eligible = all.filter { it.folderPath !in excluded && it.durationMs >= minDur }
+                            .ifEmpty { all }
+                        playerController.restoreLastSessionIfIdle(eligible, prefs)
                     }
                 }
                 _statusMessage.value = "Library synced: ${scanResult.songs.size} audio files"
@@ -350,9 +427,10 @@ class PresyAppViewModel @Inject constructor(
 
     fun resumeSong(song: SongEntity) {
         ebookTtsPlayer.pause()
-        val list = visibleSongs.value.ifEmpty { listOf(song) }
-        val idx = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        playerController.playSongs(list, startIndex = idx, startPositionMs = song.lastResumePositionMs, autoPlay = true)
+        val baseList = visibleSongs.value.ifEmpty { listOf(song) }
+        val sorted = sortSongsByOrder(baseList, preferences.value.sortOrder)
+        val idx = sorted.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        playerController.playSongs(sorted, startIndex = idx, startPositionMs = song.lastResumePositionMs, autoPlay = true)
     }
 
     fun shuffleAndPlay(songs: List<SongEntity>) {

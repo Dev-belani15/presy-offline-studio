@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -64,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -99,49 +101,47 @@ import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
-private fun DrawScope.drawScallopedCornerWeb(
+private data class CachedDot(val center: Offset, val radius: Float)
+
+private fun buildScallopedCornerWebPath(
     origin: Offset,
     startAngleDeg: Float,
     endAngleDeg: Float,
     spokeCount: Int,
     maxRadius: Float,
-    rings: Int,
-    color: Color,
-    strokeWidth: Float = 2f
-) {
-    val angles = (0 until spokeCount).map { idx ->
+    rings: Int
+): Pair<Path, Path> {
+    val spokesPath = Path()
+    val ringsPath = Path()
+    val angles = DoubleArray(spokeCount) { idx ->
         val t = if (spokeCount <= 1) 0f else idx.toFloat() / (spokeCount - 1).toFloat()
         Math.toRadians((startAngleDeg + (endAngleDeg - startAngleDeg) * t).toDouble())
     }
-    angles.forEach { rad ->
-        drawLine(
-            color = color,
-            start = origin,
-            end = Offset(
-                x = origin.x + (cos(rad) * maxRadius).toFloat(),
-                y = origin.y + (sin(rad) * maxRadius).toFloat()
-            ),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round
+    for (rad in angles) {
+        spokesPath.moveTo(origin.x, origin.y)
+        spokesPath.lineTo(
+            origin.x + (cos(rad) * maxRadius).toFloat(),
+            origin.y + (sin(rad) * maxRadius).toFloat()
         )
     }
     for (ringIdx in 1..rings) {
         val r = maxRadius * (ringIdx.toFloat() / (rings + 0.35f))
-        val path = Path()
         for (i in 0 until angles.size - 1) {
             val a1 = angles[i]
             val a2 = angles[i + 1]
             val midA = (a1 + a2) / 2.0
-            val p1 = Offset(origin.x + (cos(a1) * r).toFloat(), origin.y + (sin(a1) * r).toFloat())
-            val p2 = Offset(origin.x + (cos(a2) * r).toFloat(), origin.y + (sin(a2) * r).toFloat())
-            // Scallop inward toward origin for authentic comic web sag
+            val p1x = origin.x + (cos(a1) * r).toFloat()
+            val p1y = origin.y + (sin(a1) * r).toFloat()
+            val p2x = origin.x + (cos(a2) * r).toFloat()
+            val p2y = origin.y + (sin(a2) * r).toFloat()
             val sagR = r * 0.84f
-            val ctrl = Offset(origin.x + (cos(midA) * sagR).toFloat(), origin.y + (sin(midA) * sagR).toFloat())
-            if (i == 0) path.moveTo(p1.x, p1.y)
-            path.quadraticTo(ctrl.x, ctrl.y, p2.x, p2.y)
+            val cx = origin.x + (cos(midA) * sagR).toFloat()
+            val cy = origin.y + (sin(midA) * sagR).toFloat()
+            if (i == 0) ringsPath.moveTo(p1x, p1y)
+            ringsPath.quadraticTo(cx, cy, p2x, p2y)
         }
-        drawPath(path, color = color, style = Stroke(width = strokeWidth * 0.85f, cap = StrokeCap.Round))
     }
+    return spokesPath to ringsPath
 }
 
 private fun DrawScope.drawSpiderEmblem(
@@ -218,101 +218,111 @@ fun SpiderComicBackground(
             .background(tokens.canvas)
     ) {
         if (tokens.isBoldComic) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val splashAlpha = if (tokens.isDark) 0.24f else 0.16f
-                val dotAlpha = if (tokens.isDark) 0.30f else 0.22f
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val splashAlpha = if (tokens.isDark) 0.24f else 0.16f
+                        val dotAlpha = if (tokens.isDark) 0.30f else 0.22f
 
-                // Top-right Electric Spider-Blue jagged ink splash
-                val blueSplash = Path().apply {
-                    moveTo(w * 0.54f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w, h * 0.25f)
-                    lineTo(w * 0.86f, h * 0.16f)
-                    lineTo(w * 0.78f, h * 0.19f)
-                    close()
-                }
-                drawPath(blueSplash, color = tokens.cyan.copy(alpha = splashAlpha))
-
-                // Bottom-left Spider-Red jagged ink splash
-                val redSplash = Path().apply {
-                    moveTo(0f, h * 0.72f)
-                    lineTo(w * 0.18f, h * 0.86f)
-                    lineTo(w * 0.24f, h * 0.83f)
-                    lineTo(w * 0.44f, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(redSplash, color = tokens.coral.copy(alpha = splashAlpha))
-
-                // Subtle bottom-right blue speed triangle
-                val bottomBlue = Path().apply {
-                    moveTo(w, h * 0.78f)
-                    lineTo(w, h)
-                    lineTo(w * 0.74f, h)
-                    close()
-                }
-                drawPath(bottomBlue, color = tokens.cyan.copy(alpha = splashAlpha * 0.75f))
-
-                // Top-left Red comic halftone Ben-Day dot fade (density-scaled)
-                val dotStep = 10.dp.toPx()
-                val dotPad = 10.dp.toPx()
-                val redDotColor = tokens.coral.copy(alpha = dotAlpha)
-                for (row in 0..6) {
-                    for (col in 0..6 - row) {
-                        val rDp = ((6 - row) * 0.55f + 0.9f).dp.toPx()
-                        drawCircle(
-                            color = redDotColor,
-                            radius = rDp,
-                            center = Offset(dotPad + col * dotStep, dotPad + row * dotStep)
+                        val blueSplash = Path().apply {
+                            moveTo(w * 0.54f, 0f)
+                            lineTo(w, 0f)
+                            lineTo(w, h * 0.25f)
+                            lineTo(w * 0.86f, h * 0.16f)
+                            lineTo(w * 0.78f, h * 0.19f)
+                            close()
+                        }
+                        val redSplash = Path().apply {
+                            moveTo(0f, h * 0.72f)
+                            lineTo(w * 0.18f, h * 0.86f)
+                            lineTo(w * 0.24f, h * 0.83f)
+                            lineTo(w * 0.44f, h)
+                            lineTo(0f, h)
+                            close()
+                        }
+                        val bottomBlue = Path().apply {
+                            moveTo(w, h * 0.78f)
+                            lineTo(w, h)
+                            lineTo(w * 0.74f, h)
+                            close()
+                        }
+                        val blueSplashColor = tokens.cyan.copy(alpha = splashAlpha)
+                        val redSplashColor = tokens.coral.copy(alpha = splashAlpha)
+                        val bottomBlueColor = tokens.cyan.copy(alpha = splashAlpha * 0.75f)
+                        val redDotColor = tokens.coral.copy(alpha = dotAlpha)
+                        val blueDotColor = tokens.cyan.copy(alpha = dotAlpha)
+                        val dotStep = 10.dp.toPx()
+                        val dotPad = 10.dp.toPx()
+                        val webStrokeColor = if (tokens.isDark) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            tokens.ink.copy(alpha = 0.12f)
+                        }
+                        val webStrokeWidth = 1.2.dp.toPx()
+                        val webSpokesStroke = Stroke(width = webStrokeWidth, cap = StrokeCap.Round)
+                        val webRingsStroke = Stroke(width = webStrokeWidth * 0.85f, cap = StrokeCap.Round)
+                        val (webSpokesPath, webRingsPath) = buildScallopedCornerWebPath(
+                            origin = Offset(w, 0f),
+                            startAngleDeg = 94f,
+                            endAngleDeg = 176f,
+                            spokeCount = 6,
+                            maxRadius = w * 0.46f,
+                            rings = 4
                         )
+                        val redDots = buildList {
+                            for (row in 0..6) {
+                                val rPx = ((6 - row) * 0.55f + 0.9f).dp.toPx()
+                                for (col in 0..6 - row) {
+                                    add(CachedDot(Offset(dotPad + col * dotStep, dotPad + row * dotStep), rPx))
+                                }
+                            }
+                        }
+                        val blueDots = buildList {
+                            for (row in 0..5) {
+                                val rPx = ((5 - row) * 0.55f + 0.9f).dp.toPx()
+                                for (col in 0..5 - row) {
+                                    add(CachedDot(Offset(w - dotPad - col * dotStep, h - dotPad - row * dotStep), rPx))
+                                }
+                            }
+                        }
+                        val speedColor = tokens.coral.copy(alpha = if (tokens.isDark) 0.28f else 0.18f)
+                        val speedStrokeWidth = 1.5.dp.toPx()
+                        val speedOffset = 14.dp.toPx()
+                        val speedLines = Array(4) { i ->
+                            val y0 = h * (0.48f + i * 0.025f)
+                            Offset(0f, y0) to Offset(w * (0.14f - i * 0.022f), y0 - speedOffset)
+                        }
+
+                        onDrawBehind {
+                            drawPath(blueSplash, color = blueSplashColor)
+                            drawPath(redSplash, color = redSplashColor)
+                            drawPath(bottomBlue, color = bottomBlueColor)
+
+                            for (dot in redDots) {
+                                drawCircle(color = redDotColor, radius = dot.radius, center = dot.center)
+                            }
+                            for (dot in blueDots) {
+                                drawCircle(color = blueDotColor, radius = dot.radius, center = dot.center)
+                            }
+
+                            drawPath(webSpokesPath, color = webStrokeColor, style = webSpokesStroke)
+                            drawPath(webRingsPath, color = webStrokeColor, style = webRingsStroke)
+
+                            for ((start, end) in speedLines) {
+                                drawLine(
+                                    color = speedColor,
+                                    start = start,
+                                    end = end,
+                                    strokeWidth = speedStrokeWidth,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
                     }
-                }
-
-                // Bottom-right Blue halftone Ben-Day dot fade (density-scaled)
-                val blueDotColor = tokens.cyan.copy(alpha = dotAlpha)
-                for (row in 0..5) {
-                    for (col in 0..5 - row) {
-                        val rDp = ((5 - row) * 0.55f + 0.9f).dp.toPx()
-                        drawCircle(
-                            color = blueDotColor,
-                            radius = rDp,
-                            center = Offset(w - dotPad - col * dotStep, h - dotPad - row * dotStep)
-                        )
-                    }
-                }
-
-                // Scalloped Spider-Web in top-right corner
-                val webStrokeColor = if (tokens.isDark) {
-                    Color.White.copy(alpha = 0.16f)
-                } else {
-                    tokens.ink.copy(alpha = 0.12f)
-                }
-                drawScallopedCornerWeb(
-                    origin = Offset(w, 0f),
-                    startAngleDeg = 94f,
-                    endAngleDeg = 176f,
-                    spokeCount = 6,
-                    maxRadius = w * 0.46f,
-                    rings = 4,
-                    color = webStrokeColor,
-                    strokeWidth = 1.2.dp.toPx()
-                )
-
-                // Diagonal comic speed lines on left edge
-                val speedColor = tokens.coral.copy(alpha = if (tokens.isDark) 0.28f else 0.18f)
-                for (i in 0..3) {
-                    val y0 = h * (0.48f + i * 0.025f)
-                    drawLine(
-                        color = speedColor,
-                        start = Offset(0f, y0),
-                        end = Offset(w * (0.14f - i * 0.022f), y0 - 14.dp.toPx()),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
+            )
         }
         content()
     }
@@ -391,20 +401,23 @@ fun SpiderBrandWordmark(
                 )
             }
             // Kinetic red comic brush slash underline
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .width(98.dp)
                     .height(5.5.dp)
-            ) {
-                val slash = Path().apply {
-                    moveTo(0f, size.height * 0.82f)
-                    quadraticTo(size.width * 0.45f, 0f, size.width, size.height * 0.20f)
-                    lineTo(size.width * 0.88f, size.height)
-                    quadraticTo(size.width * 0.40f, size.height * 0.56f, 0f, size.height)
-                    close()
-                }
-                drawPath(slash, color = tokens.coral)
-            }
+                    .drawWithCache {
+                        val slash = Path().apply {
+                            moveTo(0f, size.height * 0.82f)
+                            quadraticTo(size.width * 0.45f, 0f, size.width, size.height * 0.20f)
+                            lineTo(size.width * 0.88f, size.height)
+                            quadraticTo(size.width * 0.40f, size.height * 0.56f, 0f, size.height)
+                            close()
+                        }
+                        onDrawBehind {
+                            drawPath(slash, color = tokens.coral)
+                        }
+                    }
+            )
         }
     }
 }
@@ -452,26 +465,30 @@ fun SpiderHeroBanner(
                     )
             )
 
-            Canvas(
+            Spacer(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .size(width = 160.dp, height = 74.dp)
-            ) {
-                val dotStep = 8.dp.toPx()
-                for (row in 0..4) {
-                    for (col in 0..5 - row) {
-                        drawCircle(
-                            color = if ((row + col) % 2 == 0) {
-                                Color(0xFF38BDF8).copy(alpha = 0.24f)
-                            } else {
-                                Color(0xFFFF3B45).copy(alpha = 0.28f)
-                            },
-                            radius = (1.9f - row * 0.22f).dp.toPx().coerceAtLeast(0.8.dp.toPx()),
-                            center = Offset(12.dp.toPx() + col * dotStep, 12.dp.toPx() + row * dotStep)
-                        )
+                    .drawWithCache {
+                        val dotStep = 8.dp.toPx()
+                        val pad = 12.dp.toPx()
+                        val minR = 0.8.dp.toPx()
+                        val blueDot = Color(0xFF38BDF8).copy(alpha = 0.24f)
+                        val redDot = Color(0xFFFF3B45).copy(alpha = 0.28f)
+                        onDrawBehind {
+                            for (row in 0..4) {
+                                val r = (1.9f - row * 0.22f).dp.toPx().coerceAtLeast(minR)
+                                for (col in 0..5 - row) {
+                                    drawCircle(
+                                        color = if ((row + col) % 2 == 0) blueDot else redDot,
+                                        radius = r,
+                                        center = Offset(pad + col * dotStep, pad + row * dotStep)
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
+            )
 
             Column(
                 modifier = Modifier
@@ -529,45 +546,76 @@ fun SpiderHeroBanner(
 @Composable
 fun SpiderLaunchIntroOverlay(
     onFinished: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSkip: () -> Unit = onFinished
 ) {
     val webProgress = remember { Animatable(0f) }
-    val emblemScale = remember { Animatable(0.32f) }
+    val emblemScale = remember { Animatable(0.36f) }
     val glitchOffset = remember { Animatable(1f) }
     val wordmarkAlpha = remember { Animatable(0f) }
     val overlayAlpha = remember { Animatable(1f) }
 
+    // Precompute web geometry trigonometry & reusable path once so every frame at 60fps+ does minimal work
+    val spokeCount = 12
+    val spokeCos = remember {
+        FloatArray(spokeCount) { i ->
+            cos(Math.toRadians((i * (360f / spokeCount)).toDouble())).toFloat()
+        }
+    }
+    val spokeSin = remember {
+        FloatArray(spokeCount) { i ->
+            sin(Math.toRadians((i * (360f / spokeCount)).toDouble())).toFloat()
+        }
+    }
+    val midCos = remember {
+        FloatArray(spokeCount) { i ->
+            val a1 = Math.toRadians((i * (360f / spokeCount)).toDouble())
+            val a2 = Math.toRadians(((i + 1) * (360f / spokeCount)).toDouble())
+            cos((a1 + a2) / 2.0).toFloat()
+        }
+    }
+    val midSin = remember {
+        FloatArray(spokeCount) { i ->
+            val a1 = Math.toRadians((i * (360f / spokeCount)).toDouble())
+            val a2 = Math.toRadians(((i + 1) * (360f / spokeCount)).toDouble())
+            sin((a1 + a2) / 2.0).toFloat()
+        }
+    }
+    val ringPath = remember { Path() }
+    val slashPath = remember { Path() }
+
     LaunchedEffect(Unit) {
+        // Total duration ~890ms (within 800-1200ms target): fast, snappy, 60fps
         launch {
             webProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
             )
         }
         launch {
             emblemScale.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMedium
                 )
             )
         }
         launch {
             glitchOffset.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
             )
         }
-        delay(180L)
+        delay(90L)
         wordmarkAlpha.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
         )
-        delay(420L)
+        delay(380L)
         overlayAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
         )
         onFinished()
     }
@@ -585,65 +633,68 @@ fun SpiderLaunchIntroOverlay(
                     )
                 )
             )
-            .clickable { onFinished() },
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onSkip() },
         contentAlignment = Alignment.Center
     ) {
-        // Animated expanding Spider-Web burst behind emblem
+        // Animated expanding Spider-Web burst behind emblem (zero allocations per frame)
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val progress = webProgress.value
             val cx = size.width * 0.5f
             val cy = size.height * 0.45f
-            val maxR = size.minDimension * 0.58f * webProgress.value
+            val maxR = size.minDimension * 0.58f * progress
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFE62429).copy(alpha = 0.28f * webProgress.value),
-                        Color(0xFF38BDF8).copy(alpha = 0.14f * webProgress.value),
-                        Color.Transparent
+            if (maxR > 1f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFE62429).copy(alpha = 0.28f * progress),
+                            Color(0xFF38BDF8).copy(alpha = 0.14f * progress),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = maxR
                     ),
-                    center = Offset(cx, cy),
-                    radius = maxR.coerceAtLeast(1f)
-                ),
-                radius = maxR.coerceAtLeast(1f),
-                center = Offset(cx, cy)
-            )
+                    radius = maxR,
+                    center = Offset(cx, cy)
+                )
+            }
 
-            val spokeCount = 12
-            val angleStep = 360f / spokeCount
-            val strokeColor = Color.White.copy(alpha = 0.22f * (1f - webProgress.value * 0.25f))
+            val strokeColor = Color.White.copy(alpha = 0.22f * (1f - progress * 0.25f))
+            val cyanSpokeColor = Color(0xFF38BDF8).copy(alpha = 0.22f)
+            val spokeWidth = 1.2.dp.toPx()
             for (i in 0 until spokeCount) {
-                val rad = Math.toRadians((i * angleStep).toDouble())
                 drawLine(
-                    color = if (i % 2 == 0) Color(0xFF38BDF8).copy(alpha = 0.22f) else strokeColor,
+                    color = if (i % 2 == 0) cyanSpokeColor else strokeColor,
                     start = Offset(cx, cy),
-                    end = Offset(
-                        cx + (cos(rad) * maxR).toFloat(),
-                        cy + (sin(rad) * maxR).toFloat()
-                    ),
-                    strokeWidth = 1.2.dp.toPx(),
+                    end = Offset(cx + spokeCos[i] * maxR, cy + spokeSin[i] * maxR),
+                    strokeWidth = spokeWidth,
                     cap = StrokeCap.Round
                 )
             }
 
-            for (ringFrac in listOf(0.28f, 0.52f, 0.78f, 1.0f)) {
-                val r = maxR * ringFrac
+            val ringWidth = 1.1.dp.toPx()
+            val ringStroke = Stroke(width = ringWidth)
+            val rings = floatArrayOf(0.28f, 0.52f, 0.78f, 1.0f)
+            for (ringIdx in rings.indices) {
+                val r = maxR * rings[ringIdx]
                 if (r > 4f) {
-                    val path = Path()
+                    ringPath.reset()
                     for (i in 0 until spokeCount) {
-                        val a1 = Math.toRadians((i * angleStep).toDouble())
-                        val a2 = Math.toRadians(((i + 1) * angleStep).toDouble())
-                        val mid = (a1 + a2) / 2.0
-                        val p1 = Offset(cx + (cos(a1) * r).toFloat(), cy + (sin(a1) * r).toFloat())
-                        val p2 = Offset(cx + (cos(a2) * r).toFloat(), cy + (sin(a2) * r).toFloat())
-                        val ctrl = Offset(
-                            cx + (cos(mid) * r * 0.84f).toFloat(),
-                            cy + (sin(mid) * r * 0.84f).toFloat()
-                        )
-                        if (i == 0) path.moveTo(p1.x, p1.y)
-                        path.quadraticTo(ctrl.x, ctrl.y, p2.x, p2.y)
+                        val next = (i + 1) % spokeCount
+                        val p1x = cx + spokeCos[i] * r
+                        val p1y = cy + spokeSin[i] * r
+                        val p2x = cx + spokeCos[next] * r
+                        val p2y = cy + spokeSin[next] * r
+                        val ctrlX = cx + midCos[i] * r * 0.84f
+                        val ctrlY = cy + midSin[i] * r * 0.84f
+                        if (i == 0) ringPath.moveTo(p1x, p1y)
+                        ringPath.quadraticTo(ctrlX, ctrlY, p2x, p2y)
                     }
-                    path.close()
-                    drawPath(path, color = strokeColor, style = Stroke(width = 1.1.dp.toPx()))
+                    ringPath.close()
+                    drawPath(ringPath, color = strokeColor, style = ringStroke)
                 }
             }
         }
@@ -663,7 +714,6 @@ fun SpiderLaunchIntroOverlay(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                val shift = 2.6.dp + (8.dp * glitchOffset.value)
                 Image(
                     painter = painterResource(id = R.drawable.ic_presy_spider_mark),
                     contentDescription = null,
@@ -671,7 +721,10 @@ fun SpiderLaunchIntroOverlay(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset(x = shift, y = 2.dp)
+                        .graphicsLayer {
+                            translationX = (2.6.dp + 8.dp * glitchOffset.value).toPx()
+                            translationY = 2.dp.toPx()
+                        }
                 )
                 Image(
                     painter = painterResource(id = R.drawable.ic_presy_spider_mark),
@@ -680,7 +733,10 @@ fun SpiderLaunchIntroOverlay(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset(x = -shift, y = (-1.6).dp)
+                        .graphicsLayer {
+                            translationX = -(2.6.dp + 8.dp * glitchOffset.value).toPx()
+                            translationY = (-1.6).dp.toPx()
+                        }
                 )
                 Image(
                     painter = painterResource(id = R.drawable.ic_presy_spider_mark),
@@ -737,14 +793,13 @@ fun SpiderLaunchIntroOverlay(
                 ) {
                     val w = size.width * wordmarkAlpha.value
                     if (w > 4f) {
-                        val slash = Path().apply {
-                            moveTo(0f, size.height * 0.82f)
-                            quadraticTo(w * 0.45f, 0f, w, size.height * 0.20f)
-                            lineTo(w * 0.88f, size.height)
-                            quadraticTo(w * 0.40f, size.height * 0.56f, 0f, size.height)
-                            close()
-                        }
-                        drawPath(slash, color = Color(0xFFE62429))
+                        slashPath.reset()
+                        slashPath.moveTo(0f, size.height * 0.82f)
+                        slashPath.quadraticTo(w * 0.45f, 0f, w, size.height * 0.20f)
+                        slashPath.lineTo(w * 0.88f, size.height)
+                        slashPath.quadraticTo(w * 0.40f, size.height * 0.56f, 0f, size.height)
+                        slashPath.close()
+                        drawPath(slashPath, color = Color(0xFFE62429))
                     }
                 }
                 Text(
@@ -875,53 +930,60 @@ fun SpiderCitySkylineOverlay(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalPresyTokens.current
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val buildings = listOf(
-            0.00f to 0.55f, 0.08f to 0.35f, 0.14f to 0.68f, 0.22f to 0.42f,
-            0.31f to 0.60f, 0.40f to 0.28f, 0.49f to 0.52f, 0.58f to 0.22f,
-            0.67f to 0.58f, 0.76f to 0.36f, 0.85f to 0.64f, 0.92f to 0.38f, 1.00f to 0.50f
-        )
-        val skyline = Path().apply {
-            moveTo(0f, h)
-            buildings.forEachIndexed { idx, (xFrac, topFrac) ->
-                val x = w * xFrac
-                val y = h * topFrac
-                if (idx == 0) {
-                    lineTo(x, y)
-                } else {
-                    val prevY = h * buildings[idx - 1].second
-                    lineTo(x, prevY)
-                    lineTo(x, y)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val buildings = listOf(
+                0.00f to 0.55f, 0.08f to 0.35f, 0.14f to 0.68f, 0.22f to 0.42f,
+                0.31f to 0.60f, 0.40f to 0.28f, 0.49f to 0.52f, 0.58f to 0.22f,
+                0.67f to 0.58f, 0.76f to 0.36f, 0.85f to 0.64f, 0.92f to 0.38f, 1.00f to 0.50f
+            )
+            val skyline = Path().apply {
+                moveTo(0f, h)
+                buildings.forEachIndexed { idx, (xFrac, topFrac) ->
+                    val x = w * xFrac
+                    val y = h * topFrac
+                    if (idx == 0) {
+                        lineTo(x, y)
+                    } else {
+                        val prevY = h * buildings[idx - 1].second
+                        lineTo(x, prevY)
+                        lineTo(x, y)
+                    }
                 }
+                lineTo(w, h)
+                close()
             }
-            lineTo(w, h)
-            close()
-        }
-        drawPath(
-            skyline,
-            brush = Brush.verticalGradient(
+            val skylineBrush = Brush.verticalGradient(
                 listOf(
                     tokens.coral.copy(alpha = if (tokens.isDark) 0.24f else 0.16f),
                     tokens.cyan.copy(alpha = if (tokens.isDark) 0.30f else 0.20f)
                 )
             )
-        )
-        // Tiny swinging web line + Spider silhouette over city
-        val heroCenter = Offset(w * 0.68f, h * 0.24f)
-        drawLine(
-            color = tokens.textPrimary.copy(alpha = 0.22f),
-            start = Offset(w * 0.76f, 0f),
-            end = heroCenter,
-            strokeWidth = 1.2.dp.toPx()
-        )
-        drawSpiderEmblem(
-            center = heroCenter,
-            radius = 7.dp.toPx(),
-            color = tokens.textPrimary.copy(alpha = 0.28f)
-        )
-    }
+            val heroCenter = Offset(w * 0.68f, h * 0.24f)
+            val webStart = Offset(w * 0.76f, 0f)
+            val webColor = tokens.textPrimary.copy(alpha = 0.22f)
+            val spiderColor = tokens.textPrimary.copy(alpha = 0.28f)
+            val lineW = 1.2.dp.toPx()
+            val spiderR = 7.dp.toPx()
+
+            onDrawBehind {
+                drawPath(skyline, brush = skylineBrush)
+                drawLine(
+                    color = webColor,
+                    start = webStart,
+                    end = heroCenter,
+                    strokeWidth = lineW
+                )
+                drawSpiderEmblem(
+                    center = heroCenter,
+                    radius = spiderR,
+                    color = spiderColor
+                )
+            }
+        }
+    )
 }
 
 @Composable

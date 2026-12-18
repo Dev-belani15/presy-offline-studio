@@ -76,6 +76,7 @@ class EbookTtsPlayer @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tts: TextToSpeech? = null
     private var isEngineReady = false
+    private var hasStartedEngineInit = false
     private val readyDeferred = CompletableDeferred<Boolean>()
     private var activeTokenId = 0L
     private var sessionLogJob: Job? = null
@@ -96,12 +97,20 @@ class EbookTtsPlayer @Inject constructor(
             }
         }
         scope.launch {
-            initTtsEngine()
+            delay(3_500L)
+            ensureTtsEngineStarted()
         }
+    }
+
+    private fun ensureTtsEngineStarted() {
+        if (hasStartedEngineInit) return
+        hasStartedEngineInit = true
+        initTtsEngine()
     }
 
     suspend fun awaitReady(timeoutMs: Long = 2_500L): Boolean {
         if (isEngineReady) return true
+        ensureTtsEngineStarted()
         return withTimeoutOrNull(timeoutMs) {
             readyDeferred.await()
         } ?: isEngineReady
@@ -228,6 +237,7 @@ class EbookTtsPlayer @Inject constructor(
         sentenceIndex: Int,
         autoPlay: Boolean
     ) {
+        ensureTtsEngineStarted()
         val safeCh = chapterIndex.coerceIn(0, (doc.chapters.size - 1).coerceAtLeast(0))
         val chSentences = doc.chapters.getOrNull(safeCh)?.sentences.orEmpty()
         val safeSen = sentenceIndex.coerceIn(0, (chSentences.size - 1).coerceAtLeast(0))
@@ -252,6 +262,7 @@ class EbookTtsPlayer @Inject constructor(
     fun togglePlayPause() {
         val cur = _state.value
         if (cur.book == null || cur.document == null) return
+        ensureTtsEngineStarted()
         if (cur.isPlaying) {
             pause()
         } else {

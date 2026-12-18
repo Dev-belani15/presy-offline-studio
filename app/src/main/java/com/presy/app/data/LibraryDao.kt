@@ -13,8 +13,11 @@ interface LibraryDao {
     @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
     fun observeAllSongs(): Flow<List<SongEntity>>
 
-    @Query("SELECT * FROM songs")
+    @Query("SELECT * FROM songs ORDER BY title COLLATE NOCASE ASC")
     suspend fun getAllSongsSync(): List<SongEntity>
+
+    @Query("SELECT * FROM songs WHERE id IN (:ids)")
+    suspend fun getSongsByIds(ids: List<Long>): List<SongEntity>
 
     @Query("SELECT * FROM songs WHERE id = :songId LIMIT 1")
     suspend fun getSongById(songId: Long): SongEntity?

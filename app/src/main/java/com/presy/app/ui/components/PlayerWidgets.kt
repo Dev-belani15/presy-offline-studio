@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.presy.app.R
 import com.presy.app.data.PlaylistWithCount
+import com.presy.app.data.SongArtFetcher
 import com.presy.app.data.SongArtKey
 import com.presy.app.data.SongEntity
 import com.presy.app.ui.theme.LocalPresyTokens
@@ -119,7 +120,7 @@ fun AlbumArtworkBox(
     contentUri: String = ""
 ) {
     val tokens = LocalPresyTokens.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     Box(
         modifier = modifier
             .clip(shape)
@@ -142,10 +143,13 @@ fun AlbumArtworkBox(
                 modifier = Modifier.size(28.dp)
             )
         }
-        val model: Any? = when {
-            contentUri.isNotBlank() -> SongArtKey(contentUri = contentUri, albumArtUri = albumArtUri)
-            albumArtUri.isNotBlank() -> albumArtUri
-            else -> null
+        val model: Any? = remember(contentUri, albumArtUri) {
+            when {
+                contentUri.isNotBlank() && SongArtFetcher.isKnownMissing(contentUri, albumArtUri) -> null
+                contentUri.isNotBlank() -> SongArtKey(contentUri = contentUri, albumArtUri = albumArtUri)
+                albumArtUri.isNotBlank() -> albumArtUri
+                else -> null
+            }
         }
         if (model != null) {
             AsyncImage(
@@ -157,6 +161,8 @@ fun AlbumArtworkBox(
         }
     }
 }
+
+private val SongRowShape = RoundedCornerShape(14.dp)
 
 @Composable
 fun SongRowItem(
@@ -179,13 +185,14 @@ fun SongRowItem(
 ) {
     val tokens = LocalPresyTokens.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val durationLabel = remember(song.durationMs) { " • ${TimeFormatters.formatDuration(song.durationMs)}" }
 
     val rowBg = when {
         isSelected -> tokens.yellow.copy(alpha = 0.25f)
         isCurrent -> tokens.coral.copy(alpha = 0.14f)
         else -> tokens.card
     }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = SongRowShape
 
     Row(
         modifier = modifier
@@ -240,7 +247,7 @@ fun SongRowItem(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Text(
-                    text = " • ${TimeFormatters.formatDuration(song.durationMs)}",
+                    text = durationLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = tokens.textSecondary
                 )
@@ -272,42 +279,44 @@ fun SongRowItem(
                     tint = tokens.textSecondary
                 )
             }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Play Next") },
-                    onClick = { menuExpanded = false; onPlayNext() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Add to Queue") },
-                    onClick = { menuExpanded = false; onAddToQueue() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Add to Playlist") },
-                    onClick = { menuExpanded = false; onAddToPlaylist() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Edit Tags") },
-                    onClick = { menuExpanded = false; onEditTags() }
-                )
-                if (onPickCustomCover != null) {
+            if (menuExpanded) {
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
                     DropdownMenuItem(
-                        text = { Text("Pick Custom Cover") },
-                        onClick = { menuExpanded = false; onPickCustomCover() }
+                        text = { Text("Play Next") },
+                        onClick = { menuExpanded = false; onPlayNext() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add to Queue") },
+                        onClick = { menuExpanded = false; onAddToQueue() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add to Playlist") },
+                        onClick = { menuExpanded = false; onAddToPlaylist() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit Tags") },
+                        onClick = { menuExpanded = false; onEditTags() }
+                    )
+                    if (onPickCustomCover != null) {
+                        DropdownMenuItem(
+                            text = { Text("Pick Custom Cover") },
+                            onClick = { menuExpanded = false; onPickCustomCover() }
+                        )
+                    }
+                    if (onToggleAudiobook != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (song.isAudiobook) "Move to Music" else "Mark as Audiobook") },
+                            onClick = { menuExpanded = false; onToggleAudiobook() }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Song Details") },
+                        onClick = { menuExpanded = false; onShowInfo() }
                     )
                 }
-                if (onToggleAudiobook != null) {
-                    DropdownMenuItem(
-                        text = { Text(if (song.isAudiobook) "Move to Music" else "Mark as Audiobook") },
-                        onClick = { menuExpanded = false; onToggleAudiobook() }
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("Song Details") },
-                    onClick = { menuExpanded = false; onShowInfo() }
-                )
             }
         }
     }

@@ -104,7 +104,7 @@ class PresyMusicWidget : GlanceAppWidget() {
                 val candidate = if (storedSongId != -1L) dao.getSongById(storedSongId) else null
                 candidate
                     ?: (if (userPrefs.lastSongId != -1L) dao.getSongById(userPrefs.lastSongId) else null)
-                    ?: dao.getAllSongsSync().firstOrNull()
+                    ?: com.presy.app.data.sortSongsByOrder(dao.getAllSongsSync(), userPrefs.sortOrder).firstOrNull()
             }
 
             val title = activeSong?.title ?: "Tap to Scan Music"

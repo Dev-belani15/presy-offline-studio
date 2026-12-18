@@ -282,6 +282,11 @@ fun OfflineSearchScreen(
                                 accentColor = tokens.cyan,
                                 onClick = {
                                     val tracks = allSongs.filter { it.album == album.album }
+                                        .sortedWith(
+                                            compareBy<SongEntity> { it.discNumber }
+                                                .thenBy { it.trackNumber }
+                                                .thenBy { it.title.lowercase() }
+                                        )
                                     if (tracks.isNotEmpty()) onPlaySongs(tracks, 0)
                                 }
                             ) {
@@ -348,7 +353,11 @@ fun OfflineSearchScreen(
                                 fontWeight = FontWeight.Black
                             )
                         }
-                        itemsIndexed(matchingSongs, key = { _, s -> "sg_${s.id}" }) { idx, song ->
+                        itemsIndexed(
+                            items = matchingSongs,
+                            key = { _, s -> "sg_${s.id}" },
+                            contentType = { _, _ -> "song_row" }
+                        ) { idx, song ->
                             SongRowItem(
                                 song = song,
                                 isCurrent = song.id == currentSongId,

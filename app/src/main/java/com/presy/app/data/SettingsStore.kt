@@ -50,6 +50,8 @@ data class UserPreferences(
     val virtualizerStrength: Int = 0,
     val lastSongId: Long = -1L,
     val lastPositionMs: Long = 0L,
+    val queueSongIds: List<Long> = emptyList(),
+    val queueIndex: Int = 0,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = 0,
     val sortOrder: SongSortOrder = SongSortOrder.TITLE_ASC,
@@ -89,6 +91,8 @@ class SettingsStore @Inject constructor(
         val VIRTUALIZER = intPreferencesKey("virtualizer")
         val LAST_SONG_ID = longPreferencesKey("last_song_id")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+        val QUEUE_SONG_IDS = stringPreferencesKey("queue_song_ids")
+        val QUEUE_INDEX = intPreferencesKey("queue_index")
         val SHUFFLE = booleanPreferencesKey("shuffle_enabled")
         val REPEAT = intPreferencesKey("repeat_mode")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -127,9 +131,14 @@ class SettingsStore @Inject constructor(
             bassBoostStrength = prefs[Keys.BASS_BOOST] ?: 0,
             virtualizerStrength = prefs[Keys.VIRTUALIZER] ?: 0,
             lastSongId = prefs[Keys.LAST_SONG_ID] ?: -1L,
-            lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
+            lastPositionMs = (prefs[Keys.LAST_POSITION_MS] ?: 0L).coerceAtLeast(0L),
+            queueSongIds = prefs[Keys.QUEUE_SONG_IDS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                .orEmpty(),
+            queueIndex = (prefs[Keys.QUEUE_INDEX] ?: 0).coerceAtLeast(0),
             shuffleEnabled = prefs[Keys.SHUFFLE] ?: false,
-            repeatMode = prefs[Keys.REPEAT] ?: 0,
+            repeatMode = (prefs[Keys.REPEAT] ?: 0).coerceIn(0, 2),
             sortOrder = prefs[Keys.SORT_ORDER]?.let { runCatching { SongSortOrder.valueOf(it) }.getOrNull() } ?: SongSortOrder.TITLE_ASC,
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
             readerTheme = prefs[Keys.READER_THEME]?.let { runCatching { ReaderTheme.valueOf(it) }.getOrNull() } ?: ReaderTheme.CREAM,
@@ -197,10 +206,27 @@ class SettingsStore @Inject constructor(
         }
     }
 
-    suspend fun saveLastPlayback(songId: Long, positionMs: Long) {
+    suspend fun saveLastPlayback(songId: Long, positionMs: Long, queueIndex: Int? = null) {
         context.presyDataStore.edit {
             it[Keys.LAST_SONG_ID] = songId
-            it[Keys.LAST_POSITION_MS] = positionMs
+            it[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            if (queueIndex != null) {
+                it[Keys.QUEUE_INDEX] = queueIndex.coerceAtLeast(0)
+            }
+        }
+    }
+
+    suspend fun savePlaybackQueue(
+        queueIds: List<Long>,
+        queueIndex: Int,
+        songId: Long,
+        positionMs: Long
+    ) {
+        context.presyDataStore.edit {
+            it[Keys.QUEUE_SONG_IDS] = queueIds.joinToString(",")
+            it[Keys.QUEUE_INDEX] = queueIndex.coerceAtLeast(0)
+            it[Keys.LAST_SONG_ID] = songId
+            it[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
         }
     }
 
@@ -209,7 +235,7 @@ class SettingsStore @Inject constructor(
     }
 
     suspend fun setRepeatMode(mode: Int) {
-        context.presyDataStore.edit { it[Keys.REPEAT] = mode }
+        context.presyDataStore.edit { it[Keys.REPEAT] = mode.coerceIn(0, 2) }
     }
 
     suspend fun setSortOrder(order: SongSortOrder) {

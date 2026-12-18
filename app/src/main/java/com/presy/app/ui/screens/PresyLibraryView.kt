@@ -249,7 +249,13 @@ fun LibraryBrowserScreen(
                         )
                         Row {
                             IconButton(onClick = {
-                                val chosen = visibleSongs.filter { it.id in selectedIds }
+                                val chosen = sortAndFilter(
+                                    visibleSongs.filter { it.id in selectedIds },
+                                    "",
+                                    sortOrder,
+                                    DurationFilter.ALL,
+                                    SmartTrackFilter.ALL
+                                )
                                 if (chosen.isNotEmpty()) onPlaySongs(chosen, 0)
                                 selectionMode = false
                                 selectedIds = emptySet()
@@ -257,7 +263,13 @@ fun LibraryBrowserScreen(
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Play selected", tint = Color(0xFF141414))
                             }
                             IconButton(onClick = {
-                                val chosen = visibleSongs.filter { it.id in selectedIds }
+                                val chosen = sortAndFilter(
+                                    visibleSongs.filter { it.id in selectedIds },
+                                    "",
+                                    sortOrder,
+                                    DurationFilter.ALL,
+                                    SmartTrackFilter.ALL
+                                )
                                 onAddToQueue(chosen)
                                 selectionMode = false
                                 selectedIds = emptySet()
@@ -287,7 +299,11 @@ fun LibraryBrowserScreen(
                 selectedAlbum != null -> {
                     val albumName = selectedAlbum.orEmpty()
                     val albumTracks = musicTracks.filter { it.album == albumName }
-                        .sortedWith(compareBy<SongEntity> { it.discNumber }.thenBy { it.trackNumber }.thenBy { it.title })
+                        .sortedWith(
+                            compareBy<SongEntity> { it.discNumber }
+                                .thenBy { it.trackNumber }
+                                .thenBy { it.title.lowercase() }
+                        )
                     DetailTracksPane(
                         title = albumName,
                         subtitle = "${albumTracks.size} tracks • ${albumTracks.firstOrNull()?.artist ?: ""}",
@@ -512,12 +528,17 @@ fun LibraryBrowserScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(displayed, key = { _, s -> s.id }) { idx, song ->
+                                itemsIndexed(
+                                    items = displayed,
+                                    key = { _, s -> s.id },
+                                    contentType = { _, _ -> "song_row" }
+                                ) { idx, song ->
                                     val isSel = song.id in selectedIds
+                                    val isCurrentRow = song.id == currentSongId
                                     SongRowItem(
                                         song = song,
-                                        isCurrent = song.id == currentSongId,
-                                        isPlaying = isPlaying,
+                                        isCurrent = isCurrentRow,
+                                        isPlaying = isPlaying && isCurrentRow,
                                         selectionMode = selectionMode,
                                         isSelected = isSel,
                                         onClick = {
@@ -1148,7 +1169,11 @@ private fun DetailTracksPane(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            itemsIndexed(songs, key = { _, s -> s.id }) { idx, song ->
+            itemsIndexed(
+                items = songs,
+                key = { _, s -> s.id },
+                contentType = { _, _ -> "song_row" }
+            ) { idx, song ->
                 SongRowItem(
                     song = song,
                     isCurrent = song.id == currentSongId,
@@ -1214,7 +1239,11 @@ private fun PlaylistDetailPane(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(songs, key = { _, s -> s.id }) { idx, song ->
+                itemsIndexed(
+                items = songs,
+                key = { _, s -> s.id },
+                contentType = { _, _ -> "song_row" }
+            ) { idx, song ->
                     val isCurr = song.id == currentSongId
                     Row(
                         modifier = Modifier
