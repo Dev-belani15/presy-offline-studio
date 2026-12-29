@@ -13,8 +13,11 @@ concurrency:
 jobs:
   validate:
     if: ${{ github.event.repository.private == false }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v6
         with:
@@ -24,6 +27,12 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install required Android SDK components
-        run: sdkmanager --install 'platforms;android-37' 'build-tools;36.0.0'
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.0'
+          fi
+          if [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0'
+          fi
       - name: Compile and run Android unit checks
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
