@@ -1,5 +1,7 @@
 # PRESY Offline Studio — Music, Audiobooks & eBooks
 
+[![Build and checks](https://github.com/Dev-belani15/presy-offline-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Dev-belani15/presy-offline-studio/actions/workflows/ci.yml)
+
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-3DDC84?logo=android&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
@@ -86,3 +88,7 @@ Built by [Dev Belani](https://github.com/Dev-belani15).
 ## License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+
+## Project guidelines
+
+[Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
